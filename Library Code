@@ -1,6 +1,8 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
 
 local Library = {}
 Library.__index = Library
@@ -13,6 +15,13 @@ local WHITE = Color3.fromRGB(255, 255, 255)
 local BACKGROUND = Color3.fromRGB(39, 41, 48)
 local OUTLINE_LIGHT = Color3.fromRGB(44, 48, 59)
 local OUTLINE_DARK = Color3.fromRGB(9, 9, 10)
+
+local TOGGLE_KEY = Enum.KeyCode.RightShift
+local BLUR_SIZE = 14
+
+local function tween(object, duration, style, props)
+	TweenService:Create(object, TweenInfo.new(duration, style, Enum.EasingDirection.Out), props):Play()
+end
 
 local function create(class, parent, props)
 	local object = Instance.new(class)
@@ -248,22 +257,53 @@ function Library.new(title, logo)
 	self.Container = inner
 	makeDraggable(main, self.Gui)
 
+	self.Blur = create("BlurEffect", Lighting, { Name = "PillowHaxBlur", Size = 0 })
+	self.Open = false
+	self:SetOpen(true)
+
+	local toggle = UserInputService.InputBegan:Connect(function(input)
+		if input.KeyCode == TOGGLE_KEY and not UserInputService:GetFocusedTextBox() then
+			self:SetOpen(not self.Open)
+		end
+	end)
+
+	self.Gui.Destroying:Connect(function()
+		toggle:Disconnect()
+		self.Blur:Destroy()
+	end)
+
 	return self
+end
+
+function Library:SetOpen(open)
+	self.Open = open
+	self.Gui.Enabled = open
+	tween(self.Blur, 0.25, Enum.EasingStyle.Quad, { Size = open and BLUR_SIZE or 0 })
 end
 
 function Library:AddButton(text, callback)
 	local order = self.NextOrder
 	self.NextOrder += 1
 
-	local holder = create("Frame", self.Container, {
+	-- The slot keeps the layout still while the button inside it shrinks
+	local slot = create("Frame", self.Container, {
+		Name = "Button_Slot",
+		BackgroundTransparency = 1,
+		LayoutOrder = order,
+		Size = UDim2.new(0, 187, 0, 21),
+	})
+
+	local holder = create("Frame", slot, {
 		Name = "Button_Frame",
 		BackgroundColor3 = BACKGROUND,
 		BorderColor3 = BLACK,
 		BorderSizePixel = 0,
 		LayoutOrder = order,
-		Position = UDim2.new(-0.07359, 0, 0.8, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.new(0, 187, 0, 21),
 	})
+	local scale = create("UIScale", holder, {})
 	addStroke(holder, OUTLINE_DARK)
 	addStroke(holder, OUTLINE_LIGHT, 1)
 	addGradient(holder)
@@ -294,6 +334,18 @@ function Library:AddButton(text, callback)
 	function button:SetText(newText)
 		instance.Text = newText
 	end
+
+	local function release()
+		tween(scale, 0.2, Enum.EasingStyle.Back, { Scale = 1 })
+	end
+
+	instance.MouseButton1Down:Connect(function()
+		if button.Enabled then
+			tween(scale, 0.08, Enum.EasingStyle.Quad, { Scale = 0.92 })
+		end
+	end)
+	instance.MouseButton1Up:Connect(release)
+	instance.MouseLeave:Connect(release)
 
 	instance.Activated:Connect(function()
 		if button.Enabled and callback then
