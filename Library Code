@@ -18,6 +18,14 @@ local OUTLINE_DARK = Color3.fromRGB(9, 9, 10)
 
 local TOGGLE_KEY = Enum.KeyCode.RightShift
 local BLUR_SIZE = 14
+local ACCENT = Color3.fromRGB(89, 113, 255)
+
+-- How a button looks in each state: fill, outline and how far it sits down
+local LOOKS = {
+	rest = { fill = Color3.fromRGB(39, 41, 48), line = Color3.fromRGB(44, 48, 59), drop = 0 },
+	hover = { fill = Color3.fromRGB(50, 53, 63), line = Color3.fromRGB(70, 78, 112), drop = 0 },
+	press = { fill = Color3.fromRGB(30, 32, 39), line = ACCENT, drop = 2 },
+}
 
 local function tween(object, duration, style, props)
 	TweenService:Create(object, TweenInfo.new(duration, style, Enum.EasingDirection.Out), props):Play()
@@ -68,7 +76,7 @@ local function addStroke(parent, color, offset)
 	if offset then
 		props.BorderOffset = UDim.new(0, offset)
 	end
-	create("UIStroke", parent, props)
+	return create("UIStroke", parent, props)
 end
 
 local function addGradient(parent)
@@ -169,7 +177,8 @@ function Library.new(title, logo)
 		BackgroundColor3 = BACKGROUND,
 		BorderColor3 = BLACK,
 		BorderSizePixel = 0,
-		Position = UDim2.new(0.74028, 0, 0.24516, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.new(0, 265, 0, 96),
 	})
 	addGradient(main)
@@ -285,7 +294,7 @@ function Library:AddButton(text, callback)
 	local order = self.NextOrder
 	self.NextOrder += 1
 
-	-- The slot keeps the layout still while the button inside it shrinks
+	-- The slot keeps the layout still while the button inside it moves
 	local slot = create("Frame", self.Container, {
 		Name = "Button_Slot",
 		BackgroundTransparency = 1,
@@ -303,9 +312,8 @@ function Library:AddButton(text, callback)
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.new(0, 187, 0, 21),
 	})
-	local scale = create("UIScale", holder, {})
 	addStroke(holder, OUTLINE_DARK)
-	addStroke(holder, OUTLINE_LIGHT, 1)
+	local outline = addStroke(holder, OUTLINE_LIGHT, 1)
 	addGradient(holder)
 	addFillLayout(holder)
 
@@ -326,26 +334,50 @@ function Library:AddButton(text, callback)
 
 	local button = { Instance = instance, Enabled = true }
 
+	local hovering = false
+
+	local function show(name, duration)
+		local look = LOOKS[name]
+		tween(holder, duration, Enum.EasingStyle.Quint, {
+			BackgroundColor3 = look.fill,
+			Position = UDim2.new(0.5, 0, 0.5, look.drop),
+		})
+		tween(outline, duration, Enum.EasingStyle.Quint, { Color = look.line })
+	end
+
 	function button:SetEnabled(enabled)
 		self.Enabled = enabled
-		instance.TextColor3 = enabled and ENABLED_COLOR or DISABLED_COLOR
+		tween(instance, 0.25, Enum.EasingStyle.Quad, {
+			TextColor3 = enabled and ENABLED_COLOR or DISABLED_COLOR,
+		})
+		show((enabled and hovering) and "hover" or "rest", 0.35)
 	end
 
 	function button:SetText(newText)
 		instance.Text = newText
 	end
 
-	local function release()
-		tween(scale, 0.2, Enum.EasingStyle.Back, { Scale = 1 })
-	end
+	instance.MouseEnter:Connect(function()
+		hovering = true
+		if button.Enabled then
+			show("hover", 0.2)
+		end
+	end)
+
+	instance.MouseLeave:Connect(function()
+		hovering = false
+		show("rest", 0.3)
+	end)
 
 	instance.MouseButton1Down:Connect(function()
 		if button.Enabled then
-			tween(scale, 0.08, Enum.EasingStyle.Quad, { Scale = 0.92 })
+			show("press", 0.07)
 		end
 	end)
-	instance.MouseButton1Up:Connect(release)
-	instance.MouseLeave:Connect(release)
+
+	instance.MouseButton1Up:Connect(function()
+		show((button.Enabled and hovering) and "hover" or "rest", 0.35)
+	end)
 
 	instance.Activated:Connect(function()
 		if button.Enabled and callback then
