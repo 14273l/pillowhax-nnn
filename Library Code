@@ -164,16 +164,8 @@ local function makeDraggable(frame, gui)
 	end)
 end
 
-function Library.new(title, logo)
-	local self = setmetatable({}, Library)
-	self.Font = loadFont()
-	self.NextOrder = 3
-
-	self.Gui = create("ScreenGui", Players.LocalPlayer:WaitForChild("PlayerGui"), {
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	})
-	self.Connections = {}
-
+-- Builds one window; the logo is left out when logo is nil
+local function buildWindow(self, title, logo)
 	local main = create("Frame", self.Gui, {
 		Name = "RandomHax_Frame",
 		AutomaticSize = Enum.AutomaticSize.Y,
@@ -216,28 +208,30 @@ function Library.new(title, logo)
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	})
 
-	local logoFrame = create("Frame", inner, {
-		Name = "Logo_Frame",
-		BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1,
-		BorderColor3 = BLACK,
-		BorderSizePixel = 0,
-		LayoutOrder = 1,
-		Position = UDim2.new(0.01515, 0, 0, 0),
-		Size = UDim2.new(0, 234, 0, 50),
-	})
-	addFillLayout(logoFrame)
-	create("ImageLabel", logoFrame, {
-		Name = "Logo_Label",
-		BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1,
-		BorderColor3 = BLACK,
-		BorderSizePixel = 0,
-		Image = logo or "rbxassetid://86672749758564",
-		LayoutOrder = 1,
-		ScaleType = Enum.ScaleType.Fit,
-		Size = UDim2.new(0, 234, 0, 32),
-	})
+	if logo then
+		local logoFrame = create("Frame", inner, {
+			Name = "Logo_Frame",
+			BackgroundColor3 = WHITE,
+			BackgroundTransparency = 1,
+			BorderColor3 = BLACK,
+			BorderSizePixel = 0,
+			LayoutOrder = 1,
+			Position = UDim2.new(0.01515, 0, 0, 0),
+			Size = UDim2.new(0, 234, 0, 50),
+		})
+		addFillLayout(logoFrame)
+		create("ImageLabel", logoFrame, {
+			Name = "Logo_Label",
+			BackgroundColor3 = WHITE,
+			BackgroundTransparency = 1,
+			BorderColor3 = BLACK,
+			BorderSizePixel = 0,
+			Image = logo,
+			LayoutOrder = 1,
+			ScaleType = Enum.ScaleType.Fit,
+			Size = UDim2.new(0, 234, 0, 32),
+		})
+	end
 
 	local labels = create("Frame", inner, {
 		Name = "Labels_Frame",
@@ -265,13 +259,43 @@ function Library.new(title, logo)
 		TextStrokeTransparency = 0,
 	})
 
+	return main, inner
+end
+
+function Library.new(title, logo)
+	local self = setmetatable({}, Library)
+	self.Font = loadFont()
+	self.NextOrder = 3
+
+	self.Gui = create("ScreenGui", Players.LocalPlayer:WaitForChild("PlayerGui"), {
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	})
+	self.Connections = {}
+
+	local main, inner = buildWindow(self, title or "PillowHax", logo or "rbxassetid://86672749758564")
+
 	self.Main = main
 	self.Container = inner
-	-- Center once your elements have been added and the height is known
+	self.Windows = { main }
+
+	-- Once every window is filled, line them up in a centred row
 	task.defer(function()
 		task.wait()
-		main.Position = UDim2.new(0.5, 0, 0.5, -math.floor(main.AbsoluteSize.Y / 2))
-		makeDraggable(main, self.Gui)
+		local gap = 25
+		local total, tallest = -gap, 0
+		for _, window in ipairs(self.Windows) do
+			total += window.AbsoluteSize.X + gap
+			tallest = math.max(tallest, window.AbsoluteSize.Y)
+		end
+
+		local left = -total / 2
+		for _, window in ipairs(self.Windows) do
+			local width = window.AbsoluteSize.X
+			-- windows are anchored at their top middle
+			window.Position = UDim2.new(0.5, math.floor(left + width / 2), 0.5, -math.floor(tallest / 2))
+			makeDraggable(window, self.Gui)
+			left += width + gap
+		end
 	end)
 
 	self.Blur = create("BlurEffect", Lighting, { Name = "PillowHaxBlur", Size = 0 })
@@ -754,16 +778,23 @@ function Library:Destroy()
 	self.Gui:Destroy()
 end
 
--- Example menu (this replaces "return Library", so no loadstring is needed)
-local ui = Library.new("PillowHax")
+-- Extra window without a logo. It has the same Add functions as the main one.
+-- Create all windows straight away (no waits in between) so they get lined up.
+function Library:AddWindow(title)
+	local main, inner = buildWindow(self, title, nil)
+	table.insert(self.Windows, main)
 
-ui:AddButton("Auto Fish", function() print("clicked") end)
+	local root = self
+	return setmetatable({
+		Font = self.Font,
+		Gui = self.Gui,
+		Connections = self.Connections,
+		Container = inner,
+		NextOrder = 3,
+		_tooltip = function(_, anchor, text)
+			root:_tooltip(anchor, text)
+		end,
+	}, Library)
+end
 
--- text, starts on, callback, (?) text (leave out for no (?))
-ui:AddToggle("Toggle", false, function(on) print(on) end, "What this does")
-
--- title, min, max, start, suffix, callback
-ui:AddSlider("Slider", 0, 100, 50, "px", function(value) print(value) end)
-
--- title, options, callback
-ui:AddDropdown("Drop Down", {"One", "Two", "Three"}, function(choice) print(choice) end)
+return Library
