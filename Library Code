@@ -181,12 +181,15 @@ local function buildWindow(self, title, logo)
 	addStroke(main, OUTLINE_DARK, 1)
 	addFillLayout(main, 7)
 	addPadding(main, 7)
-	create("UIShadow", main, {
+	local glow = create("UIShadow", main, {
 		BlurRadius = UDim.new(0, 10),
 		Color = Color3.fromRGB(89, 113, 255),
 		Spread = UDim2.new(0, 5, 0, 1),
 		Transparency = 0.35,
 	})
+	TweenService:Create(glow, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+		Transparency = 0.65,
+	}):Play()
 
 	local inner = create("Frame", main, {
 		Name = "InnerHud_Frame",
@@ -295,6 +298,7 @@ function Library.new(title, logo)
 			window.Position = UDim2.new(0.5, math.floor(left + width / 2), 0.5, -math.floor(tallest / 2))
 			makeDraggable(window, self.Gui)
 			left += width + gap
+			self.Placed = true
 		end
 	end)
 
@@ -322,6 +326,13 @@ end
 function Library:SetOpen(open)
 	self.Open = open
 	self.Gui.Enabled = open
+	if open then
+		for _, window in ipairs(self.Placed and self.Windows or {}) do
+			local scale = window:FindFirstChildOfClass("UIScale") or create("UIScale", window, {})
+			scale.Scale = 0.9
+			tween(scale, 0.35, Enum.EasingStyle.Back, { Scale = 1 })
+		end
+	end
 	if self.Tooltip then
 		self.Tooltip.Visible = false
 	end
@@ -472,10 +483,10 @@ local function addBox(parent, props)
 	local class = props.ClassName or "Frame"
 	props.ClassName = nil
 	local box = create(class, parent, props)
-	addStroke(box, OUTLINE_LIGHT, 1)
+	local line = addStroke(box, OUTLINE_LIGHT, 1)
 	addStroke(box, OUTLINE_DARK)
 	addGradient(box)
-	return box
+	return box, line
 end
 
 local function transparentFrame(parent, name, order, size)
@@ -685,7 +696,7 @@ end
 function Library:AddDropdown(title, options, callback)
 	local grey = Color3.fromRGB(151, 153, 153)
 
-	local frame = addBox(self.Container, {
+	local frame, frameLine = addBox(self.Container, {
 		Name = "DropDown_Frame",
 		BackgroundColor3 = BACKGROUND,
 		LayoutOrder = nextOrder(self),
@@ -718,7 +729,7 @@ function Library:AddDropdown(title, options, callback)
 	local list = addBox(self.Container, {
 		Name = "DropDown_List",
 		BackgroundColor3 = BACKGROUND,
-		AutomaticSize = Enum.AutomaticSize.Y,
+		ClipsDescendants = true,
 		LayoutOrder = nextOrder(self),
 		Size = UDim2.new(0, 187, 0, 0),
 		Visible = false,
@@ -730,15 +741,34 @@ function Library:AddDropdown(title, options, callback)
 
 	function dropdown:SetOpen(open)
 		self.Open = open
-		list.Visible = open
 		plus.Text = open and "-" or "+"
+		if open then
+			list.Visible = true
+		end
+		local goal = TweenService:Create(list, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {
+			Size = UDim2.new(0, 187, 0, open and #options * 17 or 0),
+		})
+		goal.Completed:Connect(function(state)
+			if state == Enum.PlaybackState.Completed and not self.Open then
+				list.Visible = false
+			end
+		end)
+		goal:Play()
 	end
 
 	function dropdown:Set(option)
 		self.Value = option
-		main.Text = title .. ": " .. tostring(option)
+		main.RichText = true
+		main.Text = title .. ': <font color="#8FA0FF">' .. tostring(option) .. "</font>"
+		tween(frameLine, 0.25, Enum.EasingStyle.Quad, { Color = ACCENT })
+		tween(plus, 0.25, Enum.EasingStyle.Quad, { TextColor3 = ACCENT })
+		tween(main, 0.25, Enum.EasingStyle.Quad, { TextColor3 = WHITE })
 		for value, item in pairs(items) do
-			tween(item, 0.2, Enum.EasingStyle.Quad, { TextColor3 = value == option and WHITE or grey })
+			local selected = value == option
+			tween(item, 0.2, Enum.EasingStyle.Quad, {
+				TextColor3 = selected and WHITE or grey,
+				BackgroundTransparency = selected and 0 or 1,
+			})
 		end
 		if callback then
 			task.spawn(callback, option)
@@ -755,6 +785,18 @@ function Library:AddDropdown(title, options, callback)
 			TextColor3 = grey,
 		})
 		items[option] = item
+		item.BackgroundColor3 = ACCENT
+		item.AutoButtonColor = false
+		item.MouseEnter:Connect(function()
+			if dropdown.Value ~= option then
+				tween(item, 0.15, Enum.EasingStyle.Quad, { TextColor3 = WHITE, BackgroundTransparency = 0.75 })
+			end
+		end)
+		item.MouseLeave:Connect(function()
+			if dropdown.Value ~= option then
+				tween(item, 0.25, Enum.EasingStyle.Quad, { TextColor3 = grey, BackgroundTransparency = 1 })
+			end
+		end)
 		item.Activated:Connect(function()
 			dropdown:Set(option)
 			dropdown:SetOpen(false)
