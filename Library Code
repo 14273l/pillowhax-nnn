@@ -169,7 +169,10 @@ function Library.new(title, logo)
 	self.Font = loadFont()
 	self.NextOrder = 3
 
-	self.Gui = create("ScreenGui", Players.LocalPlayer:WaitForChild("PlayerGui"), {})
+	self.Gui = create("ScreenGui", Players.LocalPlayer:WaitForChild("PlayerGui"), {
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	})
+	self.Connections = {}
 
 	local main = create("Frame", self.Gui, {
 		Name = "RandomHax_Frame",
@@ -177,7 +180,7 @@ function Library.new(title, logo)
 		BackgroundColor3 = BACKGROUND,
 		BorderColor3 = BLACK,
 		BorderSizePixel = 0,
-		AnchorPoint = Vector2.new(0.5, 0.5),
+		AnchorPoint = Vector2.new(0.5, 0), -- grows downward when a dropdown opens
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.new(0, 265, 0, 96),
 	})
@@ -264,7 +267,12 @@ function Library.new(title, logo)
 
 	self.Main = main
 	self.Container = inner
-	makeDraggable(main, self.Gui)
+	-- Center once your elements have been added and the height is known
+	task.defer(function()
+		task.wait()
+		main.Position = UDim2.new(0.5, 0, 0.5, -math.floor(main.AbsoluteSize.Y / 2))
+		makeDraggable(main, self.Gui)
+	end)
 
 	self.Blur = create("BlurEffect", Lighting, { Name = "PillowHaxBlur", Size = 0 })
 	self.Open = false
@@ -278,6 +286,9 @@ function Library.new(title, logo)
 
 	self.Gui.Destroying:Connect(function()
 		toggle:Disconnect()
+		for _, connection in ipairs(self.Connections) do
+			connection:Disconnect()
+		end
 		self.Blur:Destroy()
 	end)
 
@@ -287,6 +298,9 @@ end
 function Library:SetOpen(open)
 	self.Open = open
 	self.Gui.Enabled = open
+	if self.Tooltip then
+		self.Tooltip.Visible = false
+	end
 	tween(self.Blur, 0.25, Enum.EasingStyle.Quad, { Size = open and BLUR_SIZE or 0 })
 end
 
@@ -386,6 +400,354 @@ function Library:AddButton(text, callback)
 	end)
 
 	return button
+end
+
+local function nextOrder(self)
+	local order = self.NextOrder
+	self.NextOrder += 1
+	return order
+end
+
+local function isPress(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function addLabel(self, parent, props)
+	local base = {
+		BackgroundColor3 = WHITE,
+		BackgroundTransparency = 1,
+		BorderColor3 = BLACK,
+		BorderSizePixel = 0,
+		FontFace = self.Font,
+		TextColor3 = WHITE,
+		TextSize = 9,
+		TextStrokeTransparency = 0,
+	}
+	for key, value in pairs(props) do
+		base[key] = value
+	end
+	local class = base.ClassName or "TextLabel"
+	base.ClassName = nil
+	return create(class, parent, base)
+end
+
+local function addHitbox(parent, position, size)
+	return create("TextButton", parent, {
+		Name = "Hitbox",
+		BackgroundTransparency = 1,
+		Position = position,
+		Size = size,
+		Text = "",
+	})
+end
+
+local function addBox(parent, props)
+	props.BorderColor3 = BLACK
+	props.BorderSizePixel = 0
+	local class = props.ClassName or "Frame"
+	props.ClassName = nil
+	local box = create(class, parent, props)
+	addStroke(box, OUTLINE_LIGHT, 1)
+	addStroke(box, OUTLINE_DARK)
+	addGradient(box)
+	return box
+end
+
+local function transparentFrame(parent, name, order, size)
+	return create("Frame", parent, {
+		Name = name,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		LayoutOrder = order,
+		Size = size,
+	})
+end
+
+-- Small popup shown by the (?) button
+function Library:_tooltip(anchor, text)
+	if not self.Tooltip then
+		self.Tooltip = addBox(self.Gui, {
+			Name = "Tooltip",
+			BackgroundColor3 = BACKGROUND,
+			AutomaticSize = Enum.AutomaticSize.XY,
+			Visible = false,
+			ZIndex = 10,
+		})
+		addPadding(self.Tooltip, 6)
+		self.TooltipLabel = addLabel(self, self.Tooltip, { AutomaticSize = Enum.AutomaticSize.XY })
+	end
+
+	if text then
+		self.TooltipLabel.Text = text
+		self.Tooltip.Position = UDim2.fromOffset(
+			anchor.AbsolutePosition.X + anchor.AbsoluteSize.X + 6,
+			anchor.AbsolutePosition.Y - 6
+		)
+	end
+	self.Tooltip.Visible = text ~= nil
+end
+
+function Library:AddToggle(text, default, callback, info)
+	local frame = transparentFrame(self.Container, "Toggledbutton_Frame", nextOrder(self), UDim2.new(0, 187, 0, 12))
+	create("UIListLayout", frame, {
+		ItemLineAlignment = Enum.ItemLineAlignment.Center,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+	})
+
+	local box = addBox(frame, {
+		ClassName = "TextButton",
+		Name = "Toggle_Button",
+		BackgroundColor3 = BACKGROUND,
+		Size = UDim2.new(0, 10, 0, 10),
+		Text = "",
+		AutoButtonColor = false,
+	})
+
+	local label = addLabel(self, box, {
+		Name = "Toggle_Label",
+		AutomaticSize = Enum.AutomaticSize.X,
+		Position = UDim2.new(1.5, 0, 0, 0),
+		Size = UDim2.new(0, 14, 0, 10),
+		Text = text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+
+	-- Makes the box and its label clickable
+	local hitbox = addHitbox(box, UDim2.fromOffset(0, -1), UDim2.fromOffset(130, 12))
+
+	local toggle = { Value = default == true }
+
+	local function render(duration)
+		tween(box, duration, Enum.EasingStyle.Quint, {
+			BackgroundColor3 = toggle.Value and ACCENT or BACKGROUND,
+		})
+		tween(label, duration, Enum.EasingStyle.Quint, {
+			TextColor3 = toggle.Value and WHITE or Color3.fromRGB(158, 159, 159),
+		})
+	end
+
+	function toggle:Set(value)
+		value = value == true
+		if value == self.Value then
+			return
+		end
+		self.Value = value
+		render(0.25)
+		if callback then
+			task.spawn(callback, value)
+		end
+	end
+
+	hitbox.Activated:Connect(function()
+		toggle:Set(not toggle.Value)
+	end)
+
+	if info then
+		local help = addLabel(self, box, {
+			ClassName = "TextButton",
+			Name = "info_Button",
+			AutomaticSize = Enum.AutomaticSize.X,
+			Position = UDim2.new(13.8, 0, 0, 0),
+			Size = UDim2.new(0, 24, 0, 8),
+			Text = "(?)",
+			TextColor3 = Color3.fromRGB(158, 159, 159),
+		})
+		help.MouseEnter:Connect(function()
+			self:_tooltip(help, info)
+		end)
+		help.MouseLeave:Connect(function()
+			self:_tooltip(help, nil)
+		end)
+		help.Activated:Connect(function()
+			self:_tooltip(help, info)
+		end)
+	end
+
+	render(0)
+	return toggle
+end
+
+function Library:AddSlider(title, min, max, default, suffix, callback)
+	local frame = transparentFrame(self.Container, "Silder_Frame", nextOrder(self), UDim2.new(0, 160, 0, 30))
+
+	addLabel(self, frame, {
+		Name = "SilderTitle_Label",
+		Size = UDim2.new(0, 141, 0, 13),
+		Text = title,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+
+	local bar = addBox(frame, {
+		Name = "SilderBar_Frame",
+		BackgroundColor3 = BACKGROUND,
+		Position = UDim2.new(0, 0, 0.53333, 0),
+		Size = UDim2.new(0, 160, 0, 5),
+	})
+	create("UIListLayout", bar, {
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		VerticalFlex = Enum.UIFlexAlignment.Fill,
+	})
+
+	local fill = create("Frame", bar, {
+		Name = "SilderBarFill_Frame",
+		BackgroundColor3 = ACCENT,
+		BorderColor3 = BLACK,
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 0, 0, 100),
+	})
+	addGradient(fill)
+	addFillLayout(fill)
+
+	local valueLabel = addLabel(self, fill, {
+		Name = "SilderValue_Label",
+		Size = UDim2.new(0, 200, 0, 50),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextYAlignment = Enum.TextYAlignment.Top,
+	})
+
+	local hitbox = addHitbox(frame, UDim2.new(0, 0, 0, 13), UDim2.new(0, 160, 0, 17))
+	local slider = {}
+
+	local function apply(value, duration, fire)
+		value = math.clamp(math.floor(value + 0.5), min, max)
+		local changed = value ~= slider.Value
+		slider.Value = value
+		valueLabel.Text = value .. (suffix or "")
+
+		local alpha = max > min and (value - min) / (max - min) or 0
+		tween(fill, duration, Enum.EasingStyle.Quad, { Size = UDim2.new(alpha, 0, 0, 100) })
+
+		if changed and fire and callback then
+			task.spawn(callback, value)
+		end
+	end
+
+	function slider:Set(value)
+		apply(value, 0.25, true)
+	end
+
+	local active
+	local function follow(input)
+		local alpha = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		apply(min + (max - min) * alpha, 0.08, true)
+	end
+
+	hitbox.InputBegan:Connect(function(input)
+		if isPress(input) then
+			active = input
+			follow(input)
+		end
+	end)
+
+	self:_connect(UserInputService.InputChanged, function(input)
+		if active and (input == active
+			or (active.UserInputType == Enum.UserInputType.MouseButton1
+				and input.UserInputType == Enum.UserInputType.MouseMovement)) then
+			follow(input)
+		end
+	end)
+	self:_connect(UserInputService.InputEnded, function(input)
+		if active and input.UserInputType == active.UserInputType then
+			active = nil
+		end
+	end)
+
+	apply(default or min, 0, false)
+	return slider
+end
+
+function Library:AddDropdown(title, options, callback)
+	local grey = Color3.fromRGB(151, 153, 153)
+
+	local frame = addBox(self.Container, {
+		Name = "DropDown_Frame",
+		BackgroundColor3 = BACKGROUND,
+		LayoutOrder = nextOrder(self),
+		Size = UDim2.new(0, 187, 0, 21),
+	})
+	create("UIListLayout", frame, {
+		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalFlex = Enum.UIFlexAlignment.Fill,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		VerticalFlex = Enum.UIFlexAlignment.Fill,
+	})
+
+	local plus = addLabel(self, frame, {
+		ClassName = "TextButton",
+		Name = "DropDownPlus_Button",
+		AutomaticSize = Enum.AutomaticSize.X,
+		LayoutOrder = 1,
+		Size = UDim2.new(0, 13, 0, 13),
+		Text = "+",
+		TextColor3 = grey,
+	})
+	local main = addLabel(self, frame, {
+		ClassName = "TextButton",
+		Name = "DropDown_Button",
+		Size = UDim2.new(0, 136, 0, 13),
+		Text = title,
+		TextColor3 = grey,
+	})
+
+	local list = addBox(self.Container, {
+		Name = "DropDown_List",
+		BackgroundColor3 = BACKGROUND,
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = nextOrder(self),
+		Size = UDim2.new(0, 187, 0, 0),
+		Visible = false,
+	})
+	create("UIListLayout", list, { SortOrder = Enum.SortOrder.LayoutOrder })
+
+	local dropdown = { Value = nil, Open = false }
+	local items = {}
+
+	function dropdown:SetOpen(open)
+		self.Open = open
+		list.Visible = open
+		plus.Text = open and "-" or "+"
+	end
+
+	function dropdown:Set(option)
+		self.Value = option
+		main.Text = title .. ": " .. tostring(option)
+		for value, item in pairs(items) do
+			tween(item, 0.2, Enum.EasingStyle.Quad, { TextColor3 = value == option and WHITE or grey })
+		end
+		if callback then
+			task.spawn(callback, option)
+		end
+	end
+
+	for index, option in ipairs(options) do
+		local item = addLabel(self, list, {
+			ClassName = "TextButton",
+			Name = "Option_Button",
+			LayoutOrder = index,
+			Size = UDim2.new(1, 0, 0, 17),
+			Text = tostring(option),
+			TextColor3 = grey,
+		})
+		items[option] = item
+		item.Activated:Connect(function()
+			dropdown:Set(option)
+			dropdown:SetOpen(false)
+		end)
+	end
+
+	local function flip()
+		dropdown:SetOpen(not dropdown.Open)
+	end
+	main.Activated:Connect(flip)
+	plus.Activated:Connect(flip)
+
+	return dropdown
+end
+
+function Library:_connect(signal, handler)
+	table.insert(self.Connections, signal:Connect(handler))
 end
 
 function Library:Destroy()
