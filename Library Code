@@ -754,4 +754,16 @@ function Library:Destroy()
 	self.Gui:Destroy()
 end
 
-return Library
+-- Example menu (this replaces "return Library", so no loadstring is needed)
+local ui = Library.new("PillowHax")
+
+ui:AddButton("Auto Fish", function() print("clicked") end)
+
+-- text, starts on, callback, (?) text (leave out for no (?))
+ui:AddToggle("Toggle", false, function(on) print(on) end, "What this does")
+
+-- title, min, max, start, suffix, callback
+ui:AddSlider("Slider", 0, 100, 50, "px", function(value) print(value) end)
+
+-- title, options, callback
+ui:AddDropdown("Drop Down", {"One", "Two", "Three"}, function(choice) print(choice) end)
