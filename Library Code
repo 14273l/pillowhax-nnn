@@ -111,37 +111,52 @@ local DRAG_SPEED = 18 -- lower = floatier, higher = snappier
 local GAP = 14 -- space between windows
 local SNAP = 18 -- how close before windows snap together
 
--- Moves a dragged window's position onto the edges of nearby windows
-local function snap(frame, position, windows)
+-- Finds the closest free spot beside, above or below another window
+local function findSlot(frame, position, windows, screen)
 	local size = frame.AbsoluteSize
-	local x, y = position.X, position.Y
-	local bestX, bestY = SNAP, SNAP
+	local best, bestLine, bestDistance = nil, nil, math.huge
+
+	local function free(spot)
+		if spot.X < 0 or spot.Y < 0 or spot.X + size.X > screen.X or spot.Y + size.Y > screen.Y then
+			return false
+		end
+		for _, other in ipairs(windows) do
+			if other ~= frame then
+				local ox, oy = other.Position.X.Offset, other.Position.Y.Offset
+				local taken = other.AbsoluteSize
+				if spot.X < ox + taken.X and spot.X + size.X > ox
+					and spot.Y < oy + taken.Y and spot.Y + size.Y > oy then
+					return false
+				end
+			end
+		end
+		return true
+	end
 
 	for _, other in ipairs(windows) do
 		if other ~= frame then
-			local ox, oy = other.Position.X.Offset, other.Position.Y.Offset
-			local os_ = other.AbsoluteSize
-			local nearY = position.Y < oy + os_.Y + GAP + SNAP and position.Y + size.Y > oy - GAP - SNAP
-			local nearX = position.X < ox + os_.X + GAP + SNAP and position.X + size.X > ox - GAP - SNAP
+			local x, y = other.Position.X.Offset, other.Position.Y.Offset
+			local w, h = other.AbsoluteSize.X, other.AbsoluteSize.Y
+			local tall, wide = math.max(h, size.Y), math.max(w, size.X)
+			local half = GAP / 2 - 1
 
-			if nearY then
-				for _, edge in ipairs({ ox + os_.X + GAP, ox - size.X - GAP, ox }) do
-					if math.abs(position.X - edge) < bestX then
-						x, bestX = edge, math.abs(position.X - edge)
-					end
-				end
-			end
-			if nearX then
-				for _, edge in ipairs({ oy, oy + os_.Y + GAP, oy - size.Y - GAP }) do
-					if math.abs(position.Y - edge) < bestY then
-						y, bestY = edge, math.abs(position.Y - edge)
-					end
+			-- where the window would go, then where its line is drawn
+			local choices = {
+				{ Vector2.new(x + w + GAP, y), { x + w + half, y, 2, tall } },
+				{ Vector2.new(x - size.X - GAP, y), { x - half - 2, y, 2, tall } },
+				{ Vector2.new(x, y + h + GAP), { x, y + h + half, wide, 2 } },
+				{ Vector2.new(x, y - size.Y - GAP), { x, y - half - 2, wide, 2 } },
+			}
+			for _, choice in ipairs(choices) do
+				local distance = (choice[1] - position).Magnitude
+				if distance < bestDistance and free(choice[1]) then
+					best, bestLine, bestDistance = choice[1], choice[2], distance
 				end
 			end
 		end
 	end
 
-	return Vector2.new(x, y)
+	return best, bestLine
 end
 
 local function makeDraggable(frame, gui, windows)
@@ -149,6 +164,15 @@ local function makeDraggable(frame, gui, windows)
 	local origin = frame.Position
 	local current, target = Vector2.zero, Vector2.zero
 	local dragInput, dragStart, startOffset
+	local slot, moved
+
+	local line = create("Frame", gui, {
+		Name = "SnapLine",
+		BackgroundColor3 = ACCENT,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 20,
+	})
 
 	frame.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -156,6 +180,7 @@ local function makeDraggable(frame, gui, windows)
 			dragInput = input
 			dragStart = input.Position
 			startOffset = target
+			slot, moved = nil, false
 		end
 	end)
 
@@ -167,16 +192,31 @@ local function makeDraggable(frame, gui, windows)
 		local isMouse = dragInput.UserInputType == Enum.UserInputType.MouseButton1
 			and input.UserInputType == Enum.UserInputType.MouseMovement
 
-		if isMouse or input == dragInput then
+		if (isMouse or input == dragInput) and not gui:GetAttribute("Sliding") then
 			local delta = input.Position - dragStart
-			local base = Vector2.new(origin.X.Offset, origin.Y.Offset)
-			target = snap(frame, base + startOffset + Vector2.new(delta.X, delta.Y), windows) - base
+			target = startOffset + Vector2.new(delta.X, delta.Y)
+			moved = moved or Vector2.new(delta.X, delta.Y).Magnitude > 4
+
+			if moved then
+				local base = Vector2.new(origin.X.Offset, origin.Y.Offset)
+				local spot, shape = findSlot(frame, base + target, windows, gui.AbsoluteSize)
+				slot = spot and spot - base
+				line.Visible = spot ~= nil
+				if shape then
+					line.Position = UDim2.fromOffset(shape[1], shape[2])
+					line.Size = UDim2.fromOffset(shape[3], shape[4])
+				end
+			end
 		end
 	end)
 
 	local ended = UserInputService.InputEnded:Connect(function(input)
 		if dragInput and input.UserInputType == dragInput.UserInputType then
 			dragInput = nil
+			line.Visible = false
+			if moved and slot then
+				target = slot
+			end
 		end
 	end)
 
@@ -217,16 +257,12 @@ local function buildWindow(self, title, logo)
 	addStroke(main, OUTLINE_DARK, 1)
 	addFillLayout(main, 7)
 	addPadding(main, 7)
-	local glow = create("UIShadow", main, {
+	create("UIShadow", main, {
 		BlurRadius = UDim.new(0, 10),
 		Color = Color3.fromRGB(89, 113, 255),
 		Spread = UDim2.new(0, 5, 0, 1),
 		Transparency = 0.35,
 	})
-	TweenService:Create(glow, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
-		Transparency = 0.65,
-	}):Play()
-
 	local inner = create("Frame", main, {
 		Name = "InnerHud_Frame",
 		AutomaticSize = Enum.AutomaticSize.XY,
@@ -350,6 +386,26 @@ function Library.new(title, logo)
 	return self
 end
 
+local FADE_TIME = 0.3
+
+-- Which properties make each kind of object visible
+local function fadeProperties(object)
+	if object:IsA("UIStroke") or object:IsA("UIShadow") then
+		return { "Transparency" }
+	end
+	local list = {}
+	if object:IsA("GuiObject") then
+		table.insert(list, "BackgroundTransparency")
+	end
+	if object:IsA("TextLabel") or object:IsA("TextButton") then
+		table.insert(list, "TextTransparency")
+		table.insert(list, "TextStrokeTransparency")
+	elseif object:IsA("ImageLabel") then
+		table.insert(list, "ImageTransparency")
+	end
+	return list
+end
+
 function Library:SetOpen(open)
 	self.Open = open
 	self.Animation = (self.Animation or 0) + 1
@@ -362,27 +418,47 @@ function Library:SetOpen(open)
 		self.Gui.Enabled = true
 	end
 
-	for index, window in ipairs(self.Windows) do
-		local scale = window:FindFirstChildOfClass("UIScale") or create("UIScale", window, { Scale = 0 })
-		task.delay((index - 1) * 0.06, function()
-			if animation ~= self.Animation then
-				return
-			end
-			local direction = open and Enum.EasingDirection.Out or Enum.EasingDirection.In
-			TweenService:Create(scale, TweenInfo.new(open and 0.4 or 0.25, Enum.EasingStyle.Back, direction), {
-				Scale = open and 1 or 0,
-			}):Play()
-		end)
-	end
+	-- remembers how solid everything was before it was faded out
+	self.Solid = self.Solid or {}
+	for _, window in ipairs(self.Windows) do
+		local objects = window:GetDescendants()
+		table.insert(objects, window)
+		for _, object in ipairs(objects) do
+			local names = fadeProperties(object)
+			if #names > 0 then
+				local saved = self.Solid[object]
+				if not saved then
+					saved = {}
+					for _, name in ipairs(names) do
+						saved[name] = object[name]
+						if open and not self.Shown then
+							object[name] = 1
+						end
+					end
+					self.Solid[object] = saved
+				end
 
-	if not open then
-		task.delay(0.25 + #self.Windows * 0.06, function()
-			if animation == self.Animation then
-				self.Gui.Enabled = false
+				local goal = {}
+				for name, value in pairs(saved) do
+					goal[name] = open and value or 1
+				end
+				tween(object, FADE_TIME, Enum.EasingStyle.Quad, goal)
 			end
-		end)
+		end
 	end
-	tween(self.Blur, 0.25, Enum.EasingStyle.Quad, { Size = open and BLUR_SIZE or 0 })
+	self.Shown = true
+
+	task.delay(FADE_TIME, function()
+		if animation ~= self.Animation then
+			return
+		end
+		if open then
+			self.Solid = {}
+		else
+			self.Gui.Enabled = false
+		end
+	end)
+	tween(self.Blur, FADE_TIME, Enum.EasingStyle.Quad, { Size = open and BLUR_SIZE or 0 })
 end
 
 function Library:AddButton(text, callback)
@@ -744,6 +820,7 @@ function Library:AddSlider(title, min, max, default, suffix, callback)
 	hitbox.InputBegan:Connect(function(input)
 		if isPress(input) then
 			active = input
+			self.Gui:SetAttribute("Sliding", true)
 			follow(input)
 		end
 	end)
@@ -758,6 +835,7 @@ function Library:AddSlider(title, min, max, default, suffix, callback)
 	self:_connect(UserInputService.InputEnded, function(input)
 		if active and input.UserInputType == active.UserInputType then
 			active = nil
+			self.Gui:SetAttribute("Sliding", false)
 		end
 	end)
 
@@ -830,10 +908,7 @@ function Library:AddDropdown(title, options, callback)
 
 	function dropdown:Set(option)
 		self.Value = option
-		main.RichText = true
-		main.Text = title .. ': <font color="#8FA0FF">' .. tostring(option) .. "</font>"
-		tween(frameLine, 0.25, Enum.EasingStyle.Quad, { Color = ACCENT })
-		tween(plus, 0.25, Enum.EasingStyle.Quad, { TextColor3 = ACCENT })
+		main.Text = title .. ": " .. tostring(option)
 		tween(main, 0.25, Enum.EasingStyle.Quad, { TextColor3 = WHITE })
 		for value, item in pairs(items) do
 			local selected = value == option
@@ -857,7 +932,7 @@ function Library:AddDropdown(title, options, callback)
 			TextColor3 = grey,
 		})
 		items[option] = item
-		item.BackgroundColor3 = ACCENT
+		item.BackgroundColor3 = LOOKS.hover.line
 		item.AutoButtonColor = false
 		item.MouseEnter:Connect(function()
 			if dropdown.Value ~= option then
@@ -894,7 +969,7 @@ function Library:Destroy()
 	end
 	self.Closing = true
 	self:SetOpen(false)
-	task.delay(0.3 + #self.Windows * 0.06, function()
+	task.delay(FADE_TIME, function()
 		self.Gui:Destroy()
 	end)
 end
