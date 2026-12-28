@@ -1,27 +1,77 @@
 local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/14273l/pillowhax-nnn/refs/heads/main/Library%20Code?t=" .. os.time()))()
 
-local fishButton = ui:AddButton("Auto Fish", function()
-	print("Auto Fish clicked")
+local Lighting = game:GetService("Lighting")
+local camera = workspace.CurrentCamera
+local startFov, startTime = camera.FieldOfView, Lighting.ClockTime
+
+-- Create all windows together so they line up
+local ui = Library.new("PillowHax")
+local world = ui:AddWindow("World")
+local fun = ui:AddWindow("Random")
+
+-- Main window
+local clicks = 0
+local counter
+counter = ui:AddButton("Clicks: 0", function()
+	clicks += 1
+	counter:SetText("Clicks: " .. clicks)
 end)
 
-local enabled = ui:AddToggle("Enable Button", true, function(on)
-	fishButton:SetEnabled(on)
-end, "Turns the Auto Fish button on or off")
+ui:AddToggle("Enable Counter", true, function(on)
+	counter:SetEnabled(on)
+end, "Turns the click counter on or off")
 
-local delaySlider = ui:AddSlider("Delay", 1, 10, 3, "s", function(value)
-	print("Delay:", value)
+local fov = ui:AddSlider("Field of View", 40, 120, math.floor(startFov), "", function(value)
+	camera.FieldOfView = value
 end)
 
-local mode = ui:AddDropdown("Mode", {"Normal", "Fast", "Slow"}, function(choice)
-	fishButton:SetText("Auto Fish (" .. choice .. ")")
+-- World window (changes only what you see)
+local clock = world:AddSlider("Time of Day", 0, 24, math.floor(startTime), "h", function(value)
+	Lighting.ClockTime = value
 end)
 
-ui:AddButton("Reset", function()
-	enabled:Set(true)
-	delaySlider:Set(3)
-	mode:Set("Normal")
+local weather = world:AddDropdown("Mood", {"Day", "Sunset", "Night"}, function(choice)
+	clock:Set(({ Day = 14, Sunset = 18, Night = 0 })[choice])
 end)
 
-ui:AddButton("Close Menu", function()
+local cycling = false
+local cycle = world:AddToggle("Time Cycle", false, function(on)
+	cycling = on
+	while cycling and ui.Gui.Parent do
+		clock:Set((clock.Value + 1) % 24)
+		task.wait(0.3)
+	end
+end, "Speeds through the day")
+
+-- Random window
+local sides = 6
+fun:AddSlider("Dice Sides", 2, 20, sides, "", function(value)
+	sides = value
+end)
+
+local dice
+dice = fun:AddButton("Roll Dice", function()
+	dice:SetText("Rolled: " .. math.random(sides))
+end)
+
+fun:AddButton("Coin Flip", function()
+	print(math.random(2) == 1 and "Heads" or "Tails")
+end)
+
+fun:AddDropdown("Say", {"Hello", "GG", "Pillow"}, function(choice)
+	print(choice)
+end)
+
+fun:AddButton("Reset All", function()
+	cycle:Set(false)
+	fov:Set(startFov)
+	clock:Set(startTime)
+	clicks = 0
+	counter:SetText("Clicks: 0")
+	dice:SetText("Roll Dice")
+end)
+
+fun:AddButton("Close Menu", function()
+	cycling = false
 	ui:Destroy()
 end)
