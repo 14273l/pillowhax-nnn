@@ -1,19 +1,27 @@
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/14273l/pillowhax-nnn/refs/heads/main/Library%20Code"))()
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/14273l/pillowhax-nnn/refs/heads/main/Library%20Code?t=" .. os.time()))()
 
-local ui = Library.new("PillowHax")
-
-local startButton, stopButton
-
-startButton = ui:AddButton("Auto Fish", function()
-    startButton:SetEnabled(false)
-    stopButton:SetEnabled(true)
-    print("start")
+local fishButton = ui:AddButton("Auto Fish", function()
+	print("Auto Fish clicked")
 end)
 
-stopButton = ui:AddButton("Stop Fishing", function()
-    stopButton:SetEnabled(false)
-    startButton:SetEnabled(true)
-    print("stop")
+local enabled = ui:AddToggle("Enable Button", true, function(on)
+	fishButton:SetEnabled(on)
+end, "Turns the Auto Fish button on or off")
+
+local delaySlider = ui:AddSlider("Delay", 1, 10, 3, "s", function(value)
+	print("Delay:", value)
 end)
 
-stopButton:SetEnabled(false)
+local mode = ui:AddDropdown("Mode", {"Normal", "Fast", "Slow"}, function(choice)
+	fishButton:SetText("Auto Fish (" .. choice .. ")")
+end)
+
+ui:AddButton("Reset", function()
+	enabled:Set(true)
+	delaySlider:Set(3)
+	mode:Set("Normal")
+end)
+
+ui:AddButton("Close Menu", function()
+	ui:Destroy()
+end)
